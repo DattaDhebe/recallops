@@ -8,6 +8,7 @@ from typing import Protocol
 import boto3
 
 from app.config import Settings
+from app.vector import validate_embedding
 
 
 class BedrockReasoner:
@@ -53,7 +54,7 @@ class BedrockReasoner:
             accept="application/json",
         )
         payload = json.loads(response["body"].read())
-        return [float(value) for value in payload["embedding"]]
+        return validate_embedding(payload.get("embedding"), self.settings.embedding_dimensions)
 
 
 class Embedder(Protocol):
