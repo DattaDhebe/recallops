@@ -1,12 +1,42 @@
 import json
 import math
+from io import BytesIO
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, select, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import StatementError
 
+from app.aws import BedrockReasoner
+from app.config import Settings
 from app.vector import Vector
+
+
+def _embed_with_bedrock(values: list[object]) -> list[float]:
+    with patch("app.aws.boto3.client") as client:
+        client.return_value.invoke_model.return_value = {
+            "body": BytesIO(json.dumps({"embedding": values}).encode("utf-8"))
+        }
+        return BedrockReasoner(Settings()).embed("sample")
+
+
+def test_bedrock_converts_valid_numbers_to_floats() -> None:
+    values = _embed_with_bedrock([1, -0.25] + [0] * 510)
+
+    assert values == [1.0, -0.25] + [0.0] * 510
+    assert all(isinstance(value, float) for value in values)
+
+
+@pytest.mark.parametrize("invalid", [True, "1.0", math.nan, math.inf])
+def test_bedrock_rejects_invalid_numbers_before_conversion(invalid) -> None:
+    with pytest.raises(ValueError, match="embedding values"):
+        _embed_with_bedrock([invalid] + [0] * 511)
+
+
+def test_bedrock_rejects_wrong_dimensions() -> None:
+    with pytest.raises(ValueError, match="exactly 512"):
+        _embed_with_bedrock([0] * 511)
 
 
 @pytest.mark.parametrize("dialect", [sqlite.dialect(), postgresql.dialect()], ids=["sqlite", "postgresql"])

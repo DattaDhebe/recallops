@@ -6,6 +6,24 @@ from typing import Any
 from sqlalchemy.types import Text, TypeDecorator, UserDefinedType
 
 
+def validate_embedding(value: Any, dimensions: int) -> list[float]:
+    """Validate raw provider or stored values before converting them to floats."""
+    if not isinstance(value, (list, tuple)) or len(value) != dimensions:
+        raise ValueError(f"embedding must contain exactly {dimensions} numeric values")
+    values = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, Real):
+            raise ValueError("embedding values must be real numbers")
+        try:
+            number = float(item)
+        except OverflowError as exc:
+            raise ValueError("embedding values must be finite") from exc
+        if not math.isfinite(number):
+            raise ValueError("embedding values must be finite")
+        values.append(number)
+    return values
+
+
 class _CockroachVector(UserDefinedType):
     cache_ok = True
 
@@ -34,27 +52,12 @@ class Vector(TypeDecorator):
     def process_bind_param(self, value: list[float] | None, dialect) -> str | None:
         if value is None:
             return None
-        return json.dumps(self._validated_values(value), separators=(",", ":"), allow_nan=False)
+        values = validate_embedding(value, self.dimensions)
+        return json.dumps(values, separators=(",", ":"), allow_nan=False)
 
     def process_result_value(self, value: Any, dialect) -> list[float] | None:
         if value is None:
             return None
         if isinstance(value, str):
             value = json.loads(value)
-        return self._validated_values(value)
-
-    def _validated_values(self, value: Any) -> list[float]:
-        if not isinstance(value, (list, tuple)) or len(value) != self.dimensions:
-            raise ValueError(f"embedding must contain exactly {self.dimensions} numeric values")
-        values = []
-        for item in value:
-            if isinstance(item, bool) or not isinstance(item, Real):
-                raise ValueError("embedding values must be real numbers")
-            try:
-                number = float(item)
-            except OverflowError as exc:
-                raise ValueError("embedding values must be finite") from exc
-            if not math.isfinite(number):
-                raise ValueError("embedding values must be finite")
-            values.append(number)
-        return values
+        return validate_embedding(value, self.dimensions)
